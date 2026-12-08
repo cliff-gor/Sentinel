@@ -12,31 +12,58 @@ public final class SentinelInterceptor: NetworkEngine {
     private let innerEngine: NetworkEngine
     private let inspector: SentinelInspector
 
-    /// Injects the underlying network engine (defaults to URLSession) and the global inspector.
+    /// Injects the underlying network engine (defaults to URLSession) and the inspector that records traffic.
     public init(innerEngine: NetworkEngine = URLSession.shared, inspector: SentinelInspector) {
         self.innerEngine = innerEngine
         self.inspector = inspector
     }
 
     public func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        // 1. Log the outgoing request and get a unique tracking ID from the Actor
-        let transactionId = await inspector.logRequest(request)
-
-        // 2. Staff-Level Chaos Engineering
-        // If Chaos Mode is enabled via the Sandbox UI, we block the request
-        // and simulate a Sendy payment or infrastructure failure.
-        if await inspector.getChaosMode() {
-            throw NSError(domain: "Sentinel.Sendy.Chaos", code: 402, userInfo: [
-                NSLocalizedDescriptionKey: "Chaos Mode Enabled: Simulated Sendy Payment Failure"
-            ])
+        // Disabled (the default in release builds): behave exactly like the inner engine.
+        guard let transaction = await inspector.beginTransaction(for: request) else {
+            return try await innerEngine.data(for: request)
         }
 
-        // 3. Execute the actual network call using the underlying engine
-        let (data, response) = try await innerEngine.data(for: request)
-        
-        // 4. Log the successful response data back to the inspector so the UI updates
-        await inspector.logResponse(for: transactionId, response: response, data: data)
-        
-        return (data, response)
+        do {
+            let result: (Data, URLResponse)
+            if let chaos = transaction.chaos {
+                // Chaos Mode: never touch the network, deliver the configured failure instead.
+                result = try await Self.simulate(chaos, for: request)
+            } else {
+                result = try await innerEngine.data(for: request)
+            }
+            await inspector.logResponse(for: transaction.id, response: result.1, data: result.0)
+            return result
+        } catch {
+            // Record failures too, so the UI shows an error instead of a spinner that never stops.
+            await inspector.logError(error, for: transaction.id)
+            throw error
+        }
+    }
+
+    // MARK: - Chaos
+
+    static func simulate(_ chaos: ChaosConfiguration, for request: URLRequest) async throws -> (Data, URLResponse) {
+        if chaos.latency > .zero {
+            try await Task.sleep(for: chaos.latency)
+        }
+
+        switch chaos.outcome {
+        case .transportFailure(let code):
+            throw URLError(code, userInfo: [
+                NSLocalizedDescriptionKey: "Sentinel Chaos Mode simulated a network failure.",
+            ])
+
+        case .httpResponse(let statusCode, let body, let headers):
+            var fields = headers
+            fields[ChaosConfiguration.simulatedHeaderField] = "true"
+            guard
+                let url = request.url,
+                let response = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: "HTTP/1.1", headerFields: fields)
+            else {
+                throw URLError(.badURL)
+            }
+            return (body, response)
+        }
     }
 }

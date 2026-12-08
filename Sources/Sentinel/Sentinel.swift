@@ -1,30 +1,41 @@
-// The Swift Programming Language
-// https://docs.swift.org/swift-book
+//
+//  Sentinel.swift
+//  Sentinel
+//
+//  Created by Cliff Gor on 01/04/2026.
+//
 
 import Foundation
 
-/// The main entry point for the Sentinel SDK.
-/// Provides a clean, thread-safe API for the Sendy app to access the interceptor and debug state.
-public final class Sentinel: Sendable {
-    
-    /// The globally shared inspector that holds all network logs and Chaos configuration.
+/// The main entry point for Sentinel.
+///
+/// A namespace for the shared instances, so there is only ever one source of truth for your logs.
+public enum Sentinel {
+
+    /// The shared inspector that holds all network logs and Chaos configuration.
     public static let inspector = SentinelInspector()
-    
-    /// The global interceptor to be injected into Sendy's network layer.
-    /// By default, it wraps `URLSession.shared`.
-    public static let network: SentinelInterceptor = {
-        return SentinelInterceptor(innerEngine: URLSession.shared, inspector: inspector)
-    }()
-    
-    // We make the initializer private to force developers to use the shared static instances.
-    // This ensures there is only ever one "source of truth" for your logs.
-    private init() {}
-    
-    /// A convenience method to programmatically toggle Chaos Mode from anywhere in the app.
-    /// - Parameter enabled: true to simulate Sendy infrastructure failures.
+
+    /// The shared interceptor to inject into your network layer. Wraps `URLSession.shared`.
+    public static let network = SentinelInterceptor(innerEngine: URLSession.shared, inspector: inspector)
+
+    /// Replaces the shared configuration, e.g. to enable Sentinel in a release-configured staging build.
+    public static func configure(_ configuration: SentinelConfiguration) async {
+        await inspector.updateConfiguration(configuration)
+    }
+
+    /// Turns Chaos Mode on or off. Active for every request made after this call returns.
+    public static func enableChaosMode(_ enabled: Bool) async {
+        await inspector.setChaosMode(enabled)
+    }
+
+    /// Chooses what Chaos Mode simulates (default: ``ChaosConfiguration/serviceUnavailable``).
+    public static func setChaosConfiguration(_ configuration: ChaosConfiguration) async {
+        await inspector.setChaosConfiguration(configuration)
+    }
+
+    /// Fire-and-forget variant kept for source compatibility.
+    @available(*, deprecated, message: "Use `await Sentinel.enableChaosMode(_:)` so Chaos Mode is active before your next request.")
     public static func enableChaosMode(_ enabled: Bool) {
-        Task {
-            await inspector.setChaosMode(enabled)
-        }
+        Task { await inspector.setChaosMode(enabled) }
     }
 }

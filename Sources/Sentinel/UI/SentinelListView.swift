@@ -19,13 +19,23 @@ public struct SentinelListView: View {
             List(viewModel.transactions) { transaction in
                 TransactionRow(transaction: transaction)
             }
+            .overlay {
+                if viewModel.transactions.isEmpty {
+                    Text("No requests yet")
+                        .foregroundStyle(.secondary)
+                }
+            }
             .navigationTitle("Sentinel Logs")
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    // The Staff-Level Chaos Toggle
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button("Clear", role: .destructive) {
+                        viewModel.clearTransactions()
+                    }
+                    .disabled(viewModel.transactions.isEmpty)
+
                     Toggle("Chaos Mode", isOn: Binding(
                         get: { viewModel.isChaosModeEnabled },
-                        set: { _ in viewModel.toggleChaosMode() }
+                        set: { viewModel.setChaosMode($0) }
                     ))
                     .toggleStyle(.switch)
                     .tint(.red)
@@ -40,53 +50,51 @@ public struct SentinelListView: View {
 /// A reusable row to display a single network transaction
 struct TransactionRow: View {
     let transaction: NetworkTransaction
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                // HTTP Method Badge
-                Text(transaction.request.httpMethod ?? "GET")
-                    .font(.caption.bold())
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.blue)
-                    .cornerRadius(4)
-                
+                Badge(text: transaction.request.httpMethod ?? "GET", foreground: .white, background: .blue)
+
+                if transaction.isSimulated {
+                    Badge(text: "CHAOS", foreground: .red, background: .red.opacity(0.2))
+                }
+
                 Spacer()
-                
-                // Status Code or Loading Indicator
-                if let response = transaction.response as? HTTPURLResponse {
-                    Text("\(response.statusCode)")
+
+                // Status code, error, or loading indicator
+                if let statusCode = transaction.statusCode {
+                    Text("\(statusCode)")
                         .font(.subheadline.bold())
-                        .foregroundColor(color(for: response.statusCode))
+                        .foregroundStyle(color(for: statusCode))
                 } else if transaction.error != nil {
-                    Text("ERROR")
-                        .font(.caption.bold())
-                        .foregroundColor(.red)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.red.opacity(0.2))
-                        .cornerRadius(4)
+                    Badge(text: "ERROR", foreground: .red, background: .red.opacity(0.2))
                 } else {
                     ProgressView()
                         .controlSize(.mini)
                 }
             }
-            
+
             // The actual URL
             Text(transaction.request.url?.absoluteString ?? "Unknown URL")
                 .font(.subheadline)
                 .lineLimit(2)
-            
+
+            if let error = transaction.error {
+                Text(error.localizedDescription)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+            }
+
             // Timestamp
             Text(transaction.timestamp, style: .time)
                 .font(.caption2)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
     }
-    
+
     /// Determines the color based on standard HTTP status codes
     private func color(for statusCode: Int) -> Color {
         switch statusCode {
@@ -94,6 +102,22 @@ struct TransactionRow: View {
         case 300...399: return .orange
         default: return .red
         }
+    }
+}
+
+/// A small rounded label, e.g. the HTTP method.
+private struct Badge: View {
+    let text: String
+    let foreground: Color
+    let background: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption.bold())
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(background, in: RoundedRectangle(cornerRadius: 4))
     }
 }
 
